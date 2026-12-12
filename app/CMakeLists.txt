@@ -1,5 +1,5 @@
 SET(APP_SOURCES
-    "bytes.cpp"
+    "app.cpp"
 )
 
 idf_component_register(
@@ -7,4 +7,6 @@ idf_component_register(
     INCLUDE_DIRS "."
     REQUIRES
         wifi
-        tcp)
+        tcp
+        ws2812b
+)

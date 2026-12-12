@@ -1,13 +1,17 @@
-#include "bytes.hpp"
+#include "app.hpp"
 #include <cstring>
 #include "esp_log.h"
 #include "tcp.hpp"
 #include "wifi.h"
+#include "ws2812b.h"
+#include "config.h"
 
-static const char *TAG = "BYTES";
+static const char *TAG = "APP";
 
 // File-scoped TcpServer instance (stays alive for the FreeRTOS task)
 static TcpServer tcp_server(TcpServer::Config{.port = 5000});
+
+static ws2812_t *led_strip;
 
 void processCommand(int client_sock, const uint8_t *data, size_t len) {
     if (!data || len == 0) {
@@ -30,6 +34,11 @@ void processCommand(int client_sock, const uint8_t *data, size_t len) {
         const uint8_t nack[] = {0xFF};
         tcp_server.sendToClient(client_sock, nack, sizeof(nack));
     }
+}
+
+esp_err_t peripherals_init() {
+    esp_err_t err = ws2812_init(&led_strip, (gpio_num_t)CONFIG_GPIO_LED, (gpio_num_t)CONFIG_LED_COUNT);
+    return err;
 }
 
 esp_err_t bytes_init(uint16_t port) {
