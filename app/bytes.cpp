@@ -2,6 +2,7 @@
 #include <cstring>
 #include "esp_log.h"
 #include "tcp.hpp"
+#include "wifi.h"
 
 static const char *TAG = "BYTES";
 
@@ -32,6 +33,8 @@ void processCommand(int client_sock, const uint8_t *data, size_t len) {
 }
 
 esp_err_t bytes_init(uint16_t port) {
+
+    wifi_init();
     // Re-initialize with the requested port if different from default
     static TcpServer::Config cfg;
     cfg.port = port;

@@ -30,6 +30,7 @@ static bool s_portal_active;
 static bool s_have_creds;
 static bool s_ever_connected;
 static int  s_retries;
+static bool wifi_init_flag = false;
 
 extern const char prov_html_start[] asm("_binary_prov_html_start");
 
@@ -239,6 +240,9 @@ static bool reset_button_held(void)
 
 void wifi_init(void)
 {
+    if(wifi_init_flag == true) return;
+
+    wifi_init_flag = true;
     esp_err_t err = nvs_flash_init();
     if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
         ESP_ERROR_CHECK(nvs_flash_erase());

@@ -1,7 +1,5 @@
-file(GLOB SOURCES CONFIGURE_DEPENDS "*.c" "*.cpp")
-
 idf_component_register(
-    SRCS ${SOURCES}
+    SRCS "tcp.cpp"
     INCLUDE_DIRS "."
     REQUIRES lwip freertos
 )
