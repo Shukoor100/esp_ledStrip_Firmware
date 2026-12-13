@@ -1,0 +1,2 @@
+version: "1.0.0"
+description: "Lua 5.4 interpreter for ESP-IDF"

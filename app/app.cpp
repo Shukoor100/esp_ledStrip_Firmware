@@ -6,6 +6,12 @@
 #include "ws2812b.h"
 #include "config.h"
 
+extern "C" {
+    #include "lua.h"
+    #include "lauxlib.h"
+    #include "lualib.h"
+}
+
 static const char *TAG = "APP";
 
 // File-scoped TcpServer instance (stays alive for the FreeRTOS task)

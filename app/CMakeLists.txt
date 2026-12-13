@@ -9,4 +9,5 @@ idf_component_register(
         wifi
         tcp
         ws2812b
+        lua
 )
