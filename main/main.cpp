@@ -4,5 +4,5 @@
 extern "C" void app_main(void)
 {
     peripherals_init();
-    bytes_init();
+    bytes_init(80);
 }

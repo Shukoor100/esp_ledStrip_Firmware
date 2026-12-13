@@ -1,0 +1,7 @@
+python led_client.py list                       # names and sizes
+python led_client.py write rainbow.lua          # upload or overwrite
+python led_client.py write my.lua --name a.lua  # upload under a different name
+python led_client.py write --name t.lua --text "print('hi')"
+python led_client.py read rainbow.lua           # print to screen
+python led_client.py read rainbow.lua -o copy.lua
+python led_client.py delete rainbow.lua         # asks first; add -y to skip

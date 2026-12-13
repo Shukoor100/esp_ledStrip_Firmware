@@ -10,4 +10,5 @@ idf_component_register(
         tcp
         ws2812b
         lua
+        script_server
 )
