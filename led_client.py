@@ -12,7 +12,10 @@ Examples
   python led_client.py read rainbow.lua
   python led_client.py read rainbow.lua -o copy.lua
   python led_client.py delete rainbow.lua
-  python led_client.py led 3 255 0 0          # LED 3 red
+  python led_client.py run rainbow.lua        # stops any running script, plays this one
+  python led_client.py stop                   # stop the script (add --clear to blank the strip)
+  python led_client.py status                 # what is running / how the last one ended
+  python led_client.py led 3 255 0 0          # LED 3 red (not allowed while a script runs)
   python led_client.py led 3 "#00ff00"        # LED 3 green (hex)
   python led_client.py range 0 9 0,0,50       # LEDs 0..9 dim blue
   python led_client.py all 0 0 0              # everything off
@@ -62,6 +65,11 @@ class Client:
                 return resp.status, resp.read()
         except urllib.error.HTTPError as e:
             detail = e.read().decode("utf-8", "replace").strip()
+            try:
+                j = json.loads(detail)
+                detail = j.get("result") or j.get("error") or detail
+            except (ValueError, AttributeError):
+                pass
             raise ApiError(f"HTTP {e.code}: {detail or e.reason}") from None
         except urllib.error.URLError as e:
             raise ApiError(f"cannot reach {self.base}: {e.reason}") from None
@@ -85,6 +93,19 @@ class Client:
 
     def delete_file(self, name):
         self._request("DELETE", f"/files/{name}")
+
+    # ---- script execution ----
+    def run(self, name):
+        _, data = self._request("POST", f"/run/{name}")
+        return json.loads(data.decode("utf-8"))
+
+    def stop(self, clear=False):
+        _, data = self._request("POST", "/stop", query={"clear": 1} if clear else None)
+        return json.loads(data.decode("utf-8"))
+
+    def status(self):
+        _, data = self._request("GET", "/status")
+        return json.loads(data.decode("utf-8"))
 
     # ---- LEDs ----
     def set_led(self, idx, r, g, b, show=True):
@@ -196,6 +217,29 @@ def cmd_delete(c, a):
     print(f"deleted {name}")
 
 
+def cmd_run(c, a):
+    name = check_name(a.name)
+    j = c.run(name)
+    print(f"{name}: " + ("running" if j.get("running") else j.get("result", "done")))
+
+
+def cmd_stop(c, a):
+    j = c.stop(clear=a.clear)
+    if j.get("was_running"):
+        print(f"stopped {j.get('name', 'script')}" + (" and cleared LEDs" if a.clear else ""))
+    else:
+        print("nothing was running" + ("; LEDs cleared" if a.clear else ""))
+
+
+def cmd_status(c, a):
+    j = c.status()
+    if j.get("running"):
+        print(f"running: {j['name']}")
+    else:
+        last = f"{j['name']} -> {j['result']}" if j.get("name") else j.get("result", "idle")
+        print(f"idle (last: {last})")
+
+
 def cmd_led(c, a):
     r, g, b = parse_color(a.color)
     c.set_led(a.id, r, g, b, show=not a.no_show)
@@ -253,6 +297,17 @@ def build_parser():
     s.add_argument("name")
     s.add_argument("-y", "--yes", action="store_true", help="don't ask for confirmation")
     s.set_defaults(func=cmd_delete)
+
+    s = sub.add_parser("run", aliases=["play"], help="stop any running script and play this one")
+    s.add_argument("name")
+    s.set_defaults(func=cmd_run)
+
+    s = sub.add_parser("stop", help="stop the running script")
+    s.add_argument("--clear", action="store_true", help="turn all LEDs off afterwards")
+    s.set_defaults(func=cmd_stop)
+
+    s = sub.add_parser("status", help="show the running script / last result")
+    s.set_defaults(func=cmd_status)
 
     s = sub.add_parser("led", help="set one LED: led ID R G B  |  led ID '#RRGGBB'")
     s.add_argument("id", type=int)

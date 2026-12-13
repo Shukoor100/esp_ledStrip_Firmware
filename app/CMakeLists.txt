@@ -7,7 +7,6 @@ idf_component_register(
     INCLUDE_DIRS "."
     REQUIRES
         wifi
-        tcp
         ws2812b
         lua
         script_server

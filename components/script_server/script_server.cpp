@@ -257,7 +257,7 @@ esp_err_t script_server_start(const char *base_path, uint16_t port)
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.server_port      = port;
     cfg.stack_size       = 6144;
-    cfg.max_uri_handlers = 8;
+    cfg.max_uri_handlers = 16;
     cfg.uri_match_fn     = httpd_uri_match_wildcard;
     cfg.lru_purge_enable = true;
     cfg.recv_wait_timeout = 10;
