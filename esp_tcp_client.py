@@ -1,197 +1,598 @@
 import socket
 import threading
 import tkinter as tk
-from tkinter import scrolledtext, messagebox
+from tkinter import scrolledtext, messagebox, colorchooser
 from datetime import datetime
 
 
-class EspTcpClientApp:
-    def __init__(self, root: tk.Tk):
-        self.root = root
-        self.root.title("ESP32 TCP Byte Tester")
-        self.root.geometry("620x480")
+# Protocol definitions
+HEADER = bytes([0xAA, 0x55])
+FOOTER = bytes([0x55, 0xAA])
 
-        self.sock: socket.socket | None = None
+CMD_SET_RGB = 0x01
+
+PACKET_SIZE = 9
+
+
+class EspTcpClientApp:
+
+    def __init__(self, root: tk.Tk):
+
+        self.root = root
+        self.root.title("ESP32 TCP Client")
+        self.root.geometry("720x680")
+
+        self.sock = None
         self.connected = False
 
-        # --- Connection Bar ---
+        # Connection
         conn_frame = tk.Frame(root, padx=10, pady=8)
         conn_frame.pack(fill=tk.X)
 
         tk.Label(conn_frame, text="ESP32 IP:").pack(side=tk.LEFT)
+
         self.ip_entry = tk.Entry(conn_frame, width=16)
-        self.ip_entry.insert(0, "192.168.4.1")  # Default ESP32 Soft-AP IP
-        self.ip_entry.pack(side=tk.LEFT, padx=(4, 12))
+        self.ip_entry.insert(0, "192.168.4.1")
+        self.ip_entry.pack(side=tk.LEFT, padx=5)
 
         tk.Label(conn_frame, text="Port:").pack(side=tk.LEFT)
+
         self.port_entry = tk.Entry(conn_frame, width=7)
         self.port_entry.insert(0, "5000")
-        self.port_entry.pack(side=tk.LEFT, padx=(4, 12))
+        self.port_entry.pack(side=tk.LEFT, padx=5)
 
         self.connect_btn = tk.Button(
-            conn_frame, text="Connect", width=12, command=self.toggle_connection
+            conn_frame,
+            text="Connect",
+            width=12,
+            command=self.toggle_connection
         )
-        self.connect_btn.pack(side=tk.LEFT)
+        self.connect_btn.pack(side=tk.LEFT, padx=5)
 
-        # --- Quick Test Buttons (Matches bytes.cpp examples) ---
-        quick_frame = tk.Frame(root, padx=10, pady=2)
+        # RGB LED Setter
+        led_frame = tk.LabelFrame(
+            root,
+            text="WS2812B LED Setter",
+            padx=10,
+            pady=10
+        )
+        led_frame.pack(fill=tk.X, padx=10, pady=5)
+
+        # LED index
+        tk.Label(led_frame, text="LED Index:").grid(
+            row=0, column=0, sticky="w"
+        )
+
+        self.led_index = tk.Spinbox(
+            led_frame,
+            from_=0,
+            to=255,
+            width=7
+        )
+        self.led_index.grid(row=0, column=1, padx=5)
+
+        # RGB entries and sliders
+        self.rgb_entries = []
+        self.rgb_vars = []
+
+        for i, name in enumerate(("Red", "Green", "Blue")):
+
+            tk.Label(
+                led_frame,
+                text=name
+            ).grid(row=i + 1, column=0, sticky="w")
+
+            var = tk.IntVar(value=0)
+            self.rgb_vars.append(var)
+
+            slider = tk.Scale(
+                led_frame,
+                from_=0,
+                to=255,
+                orient=tk.HORIZONTAL,
+                variable=var,
+                length=300,
+                command=lambda value: self.update_color_preview()
+            )
+            slider.grid(row=i + 1, column=1, sticky="ew", padx=5)
+
+            entry = tk.Entry(led_frame, width=6)
+            entry.insert(0, "0")
+            entry.grid(row=i + 1, column=2, padx=5)
+
+            entry.bind(
+                "<Return>",
+                lambda event: self.update_from_entries()
+            )
+
+            self.rgb_entries.append(entry)
+
+        # Color preview
+        self.color_preview = tk.Label(
+            led_frame,
+            text="COLOR PREVIEW",
+            bg="#000000",
+            fg="white",
+            height=3
+        )
+        self.color_preview.grid(
+            row=1, column=3, rowspan=3,
+            padx=15, sticky="nsew"
+        )
+
+        led_buttons = tk.Frame(led_frame)
+        led_buttons.grid(
+            row=4, column=0, columnspan=4,
+            pady=10
+        )
+
+        tk.Button(
+            led_buttons,
+            text="Choose Color",
+            command=self.choose_color
+        ).pack(side=tk.LEFT, padx=5)
+
+        tk.Button(
+            led_buttons,
+            text="Send LED",
+            command=self.send_led
+        ).pack(side=tk.LEFT, padx=5)
+
+        tk.Button(
+            led_buttons,
+            text="LED OFF",
+            command=self.led_off
+        ).pack(side=tk.LEFT, padx=5)
+
+        # Quick commands
+        quick_frame = tk.Frame(root, padx=10, pady=5)
         quick_frame.pack(fill=tk.X)
 
-        tk.Label(quick_frame, text="Quick Send:").pack(side=tk.LEFT)
+        tk.Label(
+            quick_frame,
+            text="Quick Send:"
+        ).pack(side=tk.LEFT)
+
         tk.Button(
             quick_frame,
-            text="PING (0x01)",
-            command=lambda: self.send_raw(b"\x01"),
-        ).pack(side=tk.LEFT, padx=4)
+            text="PING",
+            command=lambda: self.send_raw(b"\x01")
+        ).pack(side=tk.LEFT, padx=5)
+
         tk.Button(
             quick_frame,
-            text="INFO (ASCII)",
-            command=lambda: self.send_raw(b"INFO"),
-        ).pack(side=tk.LEFT, padx=4)
+            text="INFO",
+            command=lambda: self.send_raw(b"INFO")
+        ).pack(side=tk.LEFT, padx=5)
 
-        # --- Log Output ---
-        log_frame = tk.Frame(root, padx=10, pady=6)
-        log_frame.pack(fill=tk.BOTH, expand=True)
-
-        self.log_area = scrolledtext.ScrolledText(
-            log_frame, state=tk.DISABLED, font=("Consolas", 10)
-        )
-        self.log_area.pack(fill=tk.BOTH, expand=True)
-
-        # --- Send Bar ---
+        # Manual send
         send_frame = tk.Frame(root, padx=10, pady=8)
         send_frame.pack(fill=tk.X)
 
         self.mode_var = tk.StringVar(value="HEX")
+
         tk.Radiobutton(
-            send_frame, text="Hex", variable=self.mode_var, value="HEX"
+            send_frame,
+            text="HEX",
+            variable=self.mode_var,
+            value="HEX"
         ).pack(side=tk.LEFT)
+
         tk.Radiobutton(
-            send_frame, text="ASCII", variable=self.mode_var, value="ASCII"
-        ).pack(side=tk.LEFT, padx=(0, 8))
+            send_frame,
+            text="ASCII",
+            variable=self.mode_var,
+            value="ASCII"
+        ).pack(side=tk.LEFT)
 
-        self.msg_entry = tk.Entry(send_frame, font=("Consolas", 10))
-        self.msg_entry.insert(0, "01 02 03 FF")
-        self.msg_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 8))
-        self.msg_entry.bind("<Return>", lambda _: self.on_send_click())
-
-        self.send_btn = tk.Button(
-            send_frame, text="Send", width=10, command=self.on_send_click
+        self.msg_entry = tk.Entry(
+            send_frame,
+            font=("Consolas", 10)
         )
-        self.send_btn.pack(side=tk.LEFT)
-
-        tk.Button(send_frame, text="Clear", command=self.clear_log).pack(
-            side=tk.LEFT, padx=(6, 0)
+        self.msg_entry.insert(0, "AA 55 01 00 FF 00 00 55 AA")
+        self.msg_entry.pack(
+            side=tk.LEFT,
+            fill=tk.X,
+            expand=True,
+            padx=5
         )
 
-    def log(self, text: str):
+        self.msg_entry.bind(
+            "<Return>",
+            lambda event: self.on_send_click()
+        )
+
+        tk.Button(
+            send_frame,
+            text="Send",
+            command=self.on_send_click
+        ).pack(side=tk.LEFT)
+
+        # Logs
+        log_frame = tk.Frame(root, padx=10, pady=5)
+        log_frame.pack(fill=tk.BOTH, expand=True)
+
+        self.log_area = scrolledtext.ScrolledText(
+            log_frame,
+            state=tk.DISABLED,
+            font=("Consolas", 10)
+        )
+        self.log_area.pack(fill=tk.BOTH, expand=True)
+
+        tk.Button(
+            root,
+            text="Clear Log",
+            command=self.clear_log
+        ).pack(pady=5)
+
+        self.root.protocol(
+            "WM_DELETE_WINDOW",
+            self.on_close
+        )
+
+    # Logging
+
+    def log(self, text):
+
         timestamp = datetime.now().strftime("%H:%M:%S.%f")[:-3]
+
         self.log_area.config(state=tk.NORMAL)
-        self.log_area.insert(tk.END, f"[{timestamp}] {text}\n")
+        self.log_area.insert(
+            tk.END,
+            f"[{timestamp}] {text}\n"
+        )
         self.log_area.see(tk.END)
         self.log_area.config(state=tk.DISABLED)
 
     def clear_log(self):
+
         self.log_area.config(state=tk.NORMAL)
         self.log_area.delete("1.0", tk.END)
         self.log_area.config(state=tk.DISABLED)
 
+    # Connection
+
     def toggle_connection(self):
+
         if self.connected:
             self.disconnect()
         else:
             self.connect()
 
     def connect(self):
+
         ip = self.ip_entry.get().strip()
+
         try:
             port = int(self.port_entry.get().strip())
+            if not 1 <= port <= 65535:
+                raise ValueError
         except ValueError:
-            messagebox.showerror("Invalid Port", "Port must be a number.")
+            messagebox.showerror(
+                "Invalid Port",
+                "Enter a valid port between 1 and 65535."
+            )
             return
 
         try:
-            self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            self.sock.settimeout(3.0)
-            self.sock.connect((ip, port))
-            self.sock.settimeout(None)
+
+            sock = socket.socket(
+                socket.AF_INET,
+                socket.SOCK_STREAM
+            )
+
+            sock.settimeout(3)
+            sock.connect((ip, port))
+            sock.settimeout(None)
+
+            self.sock = sock
             self.connected = True
+
             self.connect_btn.config(text="Disconnect")
+
             self.log(f"Connected to {ip}:{port}")
 
-            threading.Thread(target=self.receive_loop, daemon=True).start()
+            threading.Thread(
+                target=self.receive_loop,
+                daemon=True
+            ).start()
+
         except Exception as e:
-            self.sock = None
+
             self.log(f"Connection failed: {e}")
 
+            if 'sock' in locals():
+                sock.close()
+
     def disconnect(self):
+
         self.connected = False
-        if self.sock:
+
+        sock = self.sock
+        self.sock = None
+
+        if sock:
+
             try:
-                self.sock.shutdown(socket.SHUT_RDWR)
-                self.sock.close()
+                sock.shutdown(socket.SHUT_RDWR)
             except OSError:
                 pass
-            self.sock = None
+
+            try:
+                sock.close()
+            except OSError:
+                pass
+
         self.connect_btn.config(text="Connect")
         self.log("Disconnected")
 
+    def on_close(self):
+
+        self.disconnect()
+        self.root.destroy()
+
+    # Receive
+
     def receive_loop(self):
-        while self.connected and self.sock:
+
+        sock = self.sock
+
+        while self.connected and sock:
+
             try:
-                data = self.sock.recv(1024)
+
+                data = sock.recv(1024)
+
                 if not data:
-                    self.root.after(0, lambda: self.log("Server closed connection"))
-                    self.root.after(0, self.disconnect)
+
+                    self.root.after(
+                        0,
+                        lambda: self.log("Server closed connection")
+                    )
+
+                    self.root.after(
+                        0,
+                        self.disconnect
+                    )
                     break
 
-                hex_str = " ".join(f"{b:02X}" for b in data)
-                ascii_str = data.decode("utf-8", errors="replace").rstrip("\r\n")
+                hex_str = " ".join(
+                    f"{b:02X}" for b in data
+                )
+
+                ascii_str = data.decode(
+                    "utf-8",
+                    errors="replace"
+                )
+
                 self.root.after(
                     0,
-                    lambda h=hex_str, a=ascii_str: self.log(
-                        f"RX ({len(data)}B) | HEX: {h} | ASCII: {a}"
-                    ),
+                    lambda h=hex_str, a=ascii_str, n=len(data):
+                    self.log(
+                        f"RX ({n}B) | HEX: {h} | ASCII: {a!r}"
+                    )
                 )
+
             except OSError:
+
                 break
 
-    def send_raw(self, payload: bytes):
+    # Transmit
+
+    def send_raw(self, payload):
+
         if not self.connected or not self.sock:
+
             self.log("Not connected.")
             return
 
         try:
-            self.sock.sendall(payload)
-            hex_str = " ".join(f"{b:02X}" for b in payload)
-            self.log(f"TX ({len(payload)}B) | HEX: {hex_str}")
-        except Exception as e:
+
+            sock = self.sock
+            sock.sendall(payload)
+
+            hex_str = " ".join(
+                f"{b:02X}" for b in payload
+            )
+
+            self.log(
+                f"TX ({len(payload)}B) | HEX: {hex_str}"
+            )
+
+        except OSError as e:
+
             self.log(f"Send error: {e}")
             self.disconnect()
 
+    # RGB LED Setter
+
+    def update_color_preview(self, event=None):
+
+        r, g, b = [
+            var.get() for var in self.rgb_vars
+        ]
+
+        color = f"#{r:02X}{g:02X}{b:02X}"
+
+        brightness = (
+            r * 299 + g * 587 + b * 114
+        ) // 1000
+
+        text_color = (
+            "black" if brightness > 128 else "white"
+        )
+
+        self.color_preview.config(
+            bg=color,
+            fg=text_color
+        )
+
+        for entry, value in zip(
+            self.rgb_entries,
+            (r, g, b)
+        ):
+
+            entry.delete(0, tk.END)
+            entry.insert(0, str(value))
+
+    def update_from_entries(self):
+
+        try:
+
+            values = [
+                int(entry.get())
+                for entry in self.rgb_entries
+            ]
+
+            if not all(0 <= v <= 255 for v in values):
+                raise ValueError
+
+            for var, value in zip(
+                self.rgb_vars,
+                values
+            ):
+                var.set(value)
+
+            self.update_color_preview()
+
+        except ValueError:
+
+            messagebox.showerror(
+                "Invalid RGB",
+                "RGB values must be between 0 and 255."
+            )
+
+    def choose_color(self):
+
+        color = colorchooser.askcolor(
+            title="Choose LED Color"
+        )
+
+        if color[0] is None:
+            return
+
+        r, g, b = map(int, color[0])
+
+        for var, value in zip(
+            self.rgb_vars,
+            (r, g, b)
+        ):
+            var.set(value)
+
+        self.update_color_preview()
+
+    def build_rgb_packet(self, led_id, r, g, b):
+
+        return bytes([
+            *HEADER,
+            CMD_SET_RGB,
+            led_id,
+            r,
+            g,
+            b,
+            *FOOTER
+        ])
+
+    def send_led(self):
+
+        try:
+
+            led_id = int(self.led_index.get())
+
+            values = [
+                int(entry.get())
+                for entry in self.rgb_entries
+            ]
+
+            r, g, b = values
+
+            if not 0 <= led_id <= 255:
+                raise ValueError("LED index must be 0-255")
+
+            if not all(0 <= v <= 255 for v in values):
+                raise ValueError("RGB values must be 0-255")
+
+        except ValueError as e:
+
+            messagebox.showerror(
+                "Invalid Input",
+                str(e)
+            )
+            return
+
+        packet = self.build_rgb_packet(
+            led_id, r, g, b
+        )
+
+        self.send_raw(packet)
+
+    def led_off(self):
+
+        try:
+            led_id = int(self.led_index.get())
+
+            if not 0 <= led_id <= 255:
+                raise ValueError
+
+        except ValueError:
+
+            messagebox.showerror(
+                "Invalid LED Index",
+                "LED index must be 0-255."
+            )
+            return
+
+        packet = self.build_rgb_packet(
+            led_id, 0, 0, 0
+        )
+
+        self.send_raw(packet)
+
+        for var in self.rgb_vars:
+            var.set(0)
+
+        self.update_color_preview()
+
+    # Manual transmission
+
     def on_send_click(self):
+
         raw_text = self.msg_entry.get().strip()
+
         if not raw_text:
             return
 
         if self.mode_var.get() == "HEX":
+
             try:
-                # Accepts formats like "01 0A FF", "010AFF", or "0x01 0x0A"
-                cleaned = raw_text.replace("0x", "").replace("0X", "")
+
+                cleaned = (
+                    raw_text
+                    .replace("0x", "")
+                    .replace("0X", "")
+                )
+
                 payload = bytes.fromhex(cleaned)
+
             except ValueError:
+
                 messagebox.showerror(
                     "Invalid Hex",
-                    "Enter valid hex bytes (e.g. '01 02 0A FF').",
+                    "Enter valid hex bytes."
                 )
                 return
+
         else:
+
             payload = raw_text.encode("utf-8")
 
         self.send_raw(payload)
 
 
 if __name__ == "__main__":
+
     root = tk.Tk()
+
     app = EspTcpClientApp(root)
+
     root.mainloop()
